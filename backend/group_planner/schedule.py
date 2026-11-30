@@ -90,6 +90,9 @@ def build(trip, places: list[dict], pace: dict, mode: str, mods: dict[str, str] 
         local_slots = n                       # arrival and departure days are partly usable
     pool = [_stop(p, mods) for p in places if p["id"] != "skardu-town"]
     full = [s for s in pool if s["full_day"]]
+    gentle = pace["active_h"] <= 6           # small children or elders: at most one long day trip, <= 8 h
+    if gentle:
+        full = [s for s in full if s["visit_h"] <= pace["active_h"] + 2][:1]
     short = [s for s in pool if not s["full_day"]]
     town = next((p for p in places if p["id"] == "skardu-town"), None)
     max_stops, active_h = pace["max_stops"], pace["active_h"]
@@ -127,7 +130,8 @@ def build(trip, places: list[dict], pace: dict, mode: str, mods: dict[str, str] 
             if _hours(stops + [s]) <= active_h:
                 stops.append(s)
                 short.remove(s)
-        if not stops and town and not any(d["stops"] and d["stops"][0]["place_id"] == "skardu-town" for d in days):
+        town_used = any(d["stops"] and d["stops"][0]["place_id"] == "skardu-town" for d in days)
+        if not stops and town and not town_used and lg["mode"] != "flight":   # flights end with a bazaar morning
             stops = [_stop(town, mods)]
         add("local", " · ".join(s["name"].split(" (")[0] for s in stops) or "Free day in Skardu", stops=stops)
 

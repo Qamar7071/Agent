@@ -17,6 +17,20 @@ from group_planner.schemas import PlanStep
 log = logging.getLogger("raahi.group.agents")
 
 RISK_PENALTY = {"low": 0, "moderate": 10, "high": 25, "closed": 40}
+# For flights the knowledge base rates disruption (weather cancellations), not danger.
+FLIGHT_PENALTY = {"low": 0, "moderate": 3, "high": 8, "closed": 40}
+
+
+def route_penalty(road: dict) -> int:
+    table = FLIGHT_PENALTY if road.get("mode") == "flight" else RISK_PENALTY
+    return table.get(road.get("level"), 10)
+
+
+def route_risk_text(road: dict) -> str:
+    if road.get("mode") == "flight":
+        return (f"Flights to Skardu: {road['level']} chance of weather delays or cancellations this month — "
+                "keep a buffer day and a flexible ticket.")
+    return f"{road['route']}: {road['level']} risk this month. {road.get('advice', '')}".strip()
 MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
                "October", "November", "December"]
 MAX_PLACES = 8
@@ -97,11 +111,11 @@ class SafetyAgent(AgentHandler):
         roads = st.get("roads", [])
         main = roads[0] if roads else None
         for r in roads:
-            pen = RISK_PENALTY.get(r["level"], 10)
+            pen = route_penalty(r)
             if r is main or r["level"] in ("high", "closed"):
                 score -= pen if r is main else pen // 2
             if r["level"] in ("high", "closed"):
-                risks.append(f"{r['route']}: {r['level']} risk in this month. {r.get('advice', '')}".strip())
+                risks.append(route_risk_text(r))
         if not roads:
             score -= 15
             risks.append("Road status could not be checked; call NHMP 130 before travelling.")
@@ -164,8 +178,9 @@ class SafetyAgent(AgentHandler):
             packing += raw["packing"]["elders"]
 
         score = max(0, min(100, score))
-        st["base_score"] = score + (RISK_PENALTY.get(main["level"], 10) if main else 15)   # without the route
-        st["base_risks"] = [r for r in risks if not any(r.startswith(x["route"]) for x in roads)]
+        st["base_score"] = score + (route_penalty(main) if main else 15)   # without the route
+        route_texts = {route_risk_text(x) for x in roads}
+        st["base_risks"] = [r for r in risks if r not in route_texts]
         st.update(score=score, badge=badge_for(score), risks=risks[:8], vetoes=vetoes, modifications=mods,
                   emergency={"numbers": raw["emergency"]["numbers"], "hospitals": raw["emergency"]["hospitals"]},
                   altitude_rules=raw["emergency"]["altitude_rules"], packing=list(dict.fromkeys(packing)))
@@ -184,9 +199,9 @@ def rescore(ctx: Context, route_id: str) -> dict:
         penalty = 15
         risks.insert(0, "The chosen route was not checked; confirm conditions before travelling (NHMP 130).")
     else:
-        penalty = RISK_PENALTY.get(road["level"], 10)
+        penalty = route_penalty(road)
         if road["level"] != "low":
-            risks.insert(0, f"{road['route']}: {road['level']} risk this month. {road.get('advice', '')}".strip())
+            risks.insert(0, route_risk_text(road))
     score = max(0, min(100, st["base_score"] - penalty))
     st.update(score=score, badge=badge_for(score), risks=risks[:8], chosen_route=route_id,
               chosen_route_level=road["level"] if road else "unknown")
@@ -211,14 +226,14 @@ class ActivitiesAgent(AgentHandler):
         st = ctx.agent(self.name)
         if rec.ok and step.tool == "query_local_knowledge":
             data = rec.output["data"]
-            st[data["topic"]] = data["content"]
+            st[f"kb_{data['topic']}"] = data["content"]      # raw knowledge, kept apart from decisions
         elif not rec.ok:
             st.setdefault("unknown", []).append(f"{step.tool} failed: {rec.error}")
 
     def finalize(self, ctx: Context) -> None:
         st, raw = ctx.agent(self.name), kb.raw()
-        culture = st.get("culture") or raw["culture"]       # the knowledge base is always there
-        food = st.get("food") or raw["food"]
+        culture = st.get("kb_culture") or raw["culture"]    # the knowledge base is always there
+        food = st.get("kb_food") or raw["food"]
         st["dos"], st["donts"] = culture["dos"][:6], culture["donts"][:6]
         st["religious_events"] = culture.get("religious_events", [])
         dishes = food["dishes"]

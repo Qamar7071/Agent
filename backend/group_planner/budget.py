@@ -71,9 +71,9 @@ def cost_items(trip, sched: dict, tier: str, *, road_by_bus: bool = False) -> li
                       "unit_cost_pkr": t["road"]["local_transport_per_day_pkr"], "qty": local_days * cars,
                       "basis": f"{cars} car(s) x {local_days} day(s)"})
     else:
-        items.append({"label": f"Car with driver for the whole trip ({lg['route']})", "category": "transport",
+        items.append({"label": "Car with driver for the whole trip", "category": "transport",
                       "unit_cost_pkr": t["road"]["vehicle_per_day_pkr"], "qty": total_days * cars,
-                      "basis": f"{cars} car(s) of {seats} seats x {total_days} days (driver's stay included)"})
+                      "basis": f"{cars} car(s) of {seats} seats x {total_days} days, {lg['route_id']}"})
 
     jeep_places = [st for d in sched["days"] for st in d["stops"] if st["jeep_needed"]]
     jeeps = schedule.vehicles(people, t["road"]["jeep_seats"])
@@ -101,6 +101,8 @@ def cost_items(trip, sched: dict, tier: str, *, road_by_bus: bool = False) -> li
                 seen.add(st["place_id"])
                 items.append({"label": f"Entry / fees: {st['name'].split(' (')[0]}", "category": "fees",
                               "unit_cost_pkr": fee, "qty": people, "basis": f"{people} people (indicative)"})
+    for it in items:                       # tool limits: never let a long name break the calculation
+        it["label"], it["basis"] = it["label"][:80], it["basis"][:120]
     return items
 
 
@@ -135,32 +137,53 @@ class BudgetAgent(AgentHandler):
             if trip.transport == "road" and ctx.agent("safety").get("recommend_flight"):
                 ctx.notes.append("You chose the road, but the Safety agent rates it high risk this month.")
             return trip.transport, "Your choice."
-        if ctx.agent("safety").get("recommend_flight"):
+        if ctx.agent("safety").get("recommend_flight") or ctx.feedback.get("prefer_flight"):
             return "flight", "The road is high risk or closed this month, so flying is safer."
-        if ctx.feedback.get("prefer_road"):
-            return "road", "Switched to road to fit the budget (Critic feedback)."
         if trip.days < 6:
             return "flight", "Driving takes about 4 of your days (2 each way); flying leaves time to see Skardu."
         return "road", "Driving fits your days and is usually cheaper for groups."
 
+    def _override(self, ctx: Context) -> dict | None:
+        """After the Critic says 'over budget': apply the cheapest option that keeps the traveller's days."""
+        st = ctx.agent(self.name)
+        if st.get("override") or not ctx.feedback.get("cut_costs"):
+            return st.get("override")
+        same = [a for a in st.get("alternatives", []) if a["days"] == ctx.trip.days]
+        pick = next((a for a in same if a["fits"]), None) or (min(same, key=lambda a: a["total"]) if same else None)
+        if pick:
+            st["override"] = {"mode": pick["mode"], "tier": pick["tier"], "bus": pick["by_bus"],
+                              "skip_jeeps": pick["skip_jeeps"], "label": pick["label"]}
+            st["override_applied"] = pick["label"]
+        return st.get("override")
+
     def prepare(self, step: PlanStep, ctx: Context) -> dict:
         trip = ctx.trip
         st = ctx.agent(self.name)
-        mode, why = self.choose_mode(ctx)
+        ov = self._override(ctx)
+        if ov:
+            mode, why = ov["mode"], f"Changed to fit the budget: {ov['label'].lower()}."
+        else:
+            mode, why = self.choose_mode(ctx)
         pace = ctx.agent("trip_type").get("pace") or {"max_stops": 2, "active_h": 7}
         mods = {m["id"]: m["note"] for m in ctx.agent("safety").get("modifications", [])}
         places = ctx.agent("places").get("selected", [])
+        if ov and ov["skip_jeeps"]:
+            places = [p for p in places if not p.get("jeep_needed")]
         sched = schedule.build(trip, places, pace, mode, mods)
-        tier = st.get("tier_override") or auto_tier(trip)
-        st.update(mode=mode, mode_reason=why, tier=tier, schedule=sched, road_by_bus=False)
+        tier = ov["tier"] if ov else auto_tier(trip)
+        bus = bool(ov and ov["bus"])
+        st.update(mode=mode, mode_reason=why, tier=tier, schedule=sched, road_by_bus=bus)
+        st.pop("estimate", None)
         buffer_pct = step.args.get("buffer_pct", kb.raw()["stay_costs"]["contingency_pct"])
-        return {"items": cost_items(trip, sched, tier), "people": trip.group_size, "days": trip.days,
-                "budget_pkr": trip.budget_pkr, "buffer_pct": buffer_pct}
+        st["buffer_pct"] = buffer_pct
+        return {"items": cost_items(trip, sched, tier, road_by_bus=bus), "people": trip.group_size,
+                "days": trip.days, "budget_pkr": trip.budget_pkr, "buffer_pct": buffer_pct}
 
     def digest(self, step: PlanStep, rec: StepRecord, ctx: Context) -> None:
         st = ctx.agent(self.name)
         if rec.ok:
             st["estimate"] = rec.output["data"]
+            st.pop("error", None)
         else:
             st["error"] = rec.error
 
@@ -169,82 +192,80 @@ class BudgetAgent(AgentHandler):
         if "schedule" not in st:                     # the plan had no budget step: price it anyway
             self.prepare(PlanStep(id="s99", agent="budget", tool="estimate_costs", args={}), ctx)
         if "estimate" not in st:
-            out = price(trip, st["schedule"], st["tier"])
+            out = price(trip, st["schedule"], st["tier"], road_by_bus=st.get("road_by_bus", False))
             if not out["ok"]:
                 st["summary"] = f"Could not calculate the budget: {out['error']}"
                 return
             st["estimate"] = out["data"]
         est = st["estimate"]
         st["unknown_costs"] = unknown_costs(st["schedule"])
-        st["alternatives"] = []
-        if est.get("status") == "over" or ctx.feedback.get("cut_costs"):
-            st["alternatives"] = self.cheaper_options(ctx)
+        st["alternatives"] = self.cheaper_options(ctx) if est.get("status") == "over" else []
         fits = [a for a in st["alternatives"] if a["fits"]]
-        st["recommendation"] = fits[0] if fits else (st["alternatives"][-1] if st["alternatives"] else None)
-        status = est.get("status", "ok")
+        st["recommendation"] = fits[0] if fits else None
         st["summary"] = (f"Total about PKR {est['total']:,} (PKR {est['per_person']:,} per person, "
-                         f"{est['percent_of_budget']}% of the budget) — {status}")
+                         f"{est['percent_of_budget']}% of the budget) — {est.get('status', 'ok')}")
 
     def cheaper_options(self, ctx: Context) -> list[dict]:
-        """Cumulative cheaper variants, each priced in the sandbox. Ordered by how little they change."""
+        """Cheaper variants, each priced in the sandbox.
+        Path A keeps the traveller's days (stay tier, coach, no jeep trips — cumulative).
+        Path B changes the days and is only ever a suggestion (coach + 6 days, one day shorter)."""
         trip, st = ctx.trip, ctx.agent(self.name)
         pace = ctx.agent("trip_type").get("pace") or {"max_stops": 2, "active_h": 7}
         mods = {m["id"]: m["note"] for m in ctx.agent("safety").get("modifications", [])}
-        places = list(ctx.agent("places").get("selected", []))
-        mode, tier, bus = st["mode"], st["tier"], False
-        changes: list[str] = []
+        all_places = list(ctx.agent("places").get("selected", []))
         options: list[dict] = []
+        road_ok = not ctx.agent("safety").get("recommend_flight") and trip.origin.strip().lower() != "gilgit" \
+            and trip.transport != "flight"
 
-        def run(label: str, **kw) -> dict | None:
-            sched = schedule.build(kw.get("trip", trip), kw.get("places", places), pace, kw.get("mode", mode), mods)
-            out = price(kw.get("trip", trip), sched, kw.get("tier", tier), road_by_bus=kw.get("bus", bus))
+        def run(label, changes, *, t=trip, mode, tier, bus, skip_jeeps):
+            places = [p for p in all_places if not (skip_jeeps and p.get("jeep_needed"))]
+            sched = schedule.build(t, places, pace, mode, mods)
+            out = price(t, sched, tier, road_by_bus=bus, buffer_pct=st.get("buffer_pct"))
             if not out["ok"]:
                 return None
             e = out["data"]
             opt = {"label": label, "changes": list(changes), "total": e["total"], "per_person": e["per_person"],
-                   "days": kw.get("trip", trip).days, "fits": e["total"] <= trip.budget_pkr, "mode": kw.get("mode", mode), "tier": kw.get("tier", tier),
-                   "by_bus": kw.get("bus", bus), "estimate": e, "schedule": sched}
+                   "days": t.days, "fits": e["total"] <= trip.budget_pkr, "mode": mode, "tier": tier,
+                   "by_bus": bus, "skip_jeeps": skip_jeeps, "estimate": e, "schedule": sched}
             options.append(opt)
             return opt
 
-        # 1. Lower stay tier, one step at a time.
+        # Path A — same days.
+        mode, tier, bus, skip = st["mode"], st["tier"], st.get("road_by_bus", False), False
+        changes: list[str] = []
         while TIERS.index(tier) > 0:
             tier = TIERS[TIERS.index(tier) - 1]
             changes.append(f"stay in {tier} rooms")
-            if (o := run(f"Stay in {tier} rooms")) and o["fits"]:
+            if (o := run(f"Stay in {tier} rooms", changes, mode=mode, tier=tier, bus=bus, skip_jeeps=skip)) and o["fits"]:
                 return options
-        # 2. Road by coach instead of flying (only if the road is not high risk). Driving from
-        #    Islamabad takes 4 days in total, so a shorter trip is extended to 6 days.
-        road_ok = not ctx.agent("safety").get("recommend_flight") and trip.origin.lower() != "gilgit"
-        if mode == "flight" and road_ok:
-            mode, bus = "road", True
-            if trip.days >= 6:
-                changes.append("travel by coach instead of flying")
-                if (o := run("Coach instead of flights")) and o["fits"]:
-                    return options
-            else:
-                trip = trip.model_copy(update={"days": 6})
-                changes.append("travel by coach and make it 6 days (driving takes 2 days each way)")
-                if (o := run("Coach + 6 days instead of flights", trip=trip)) and o["fits"]:
-                    return options
-        elif mode == "road" and not bus:
+        if mode == "road" and not bus and trip.transport != "road":
             bus = True
             changes.append("coach instead of a private car")
-            if (o := run("Coach instead of a private car")) and o["fits"]:
+            if (o := run("Coach instead of a private car", changes, mode=mode, tier=tier, bus=bus,
+                         skip_jeeps=skip)) and o["fits"]:
                 return options
-        # 3. Drop jeep excursions (the most expensive local transport).
-        jeepless = [p for p in places if not p.get("jeep_needed")]
-        if len(jeepless) < len(places):
-            places = jeepless
+        elif mode == "flight" and road_ok and trip.days >= 6:
+            mode, bus = "road", True
+            changes.append("travel by coach instead of flying")
+            if (o := run("Coach instead of flights", changes, mode=mode, tier=tier, bus=bus,
+                         skip_jeeps=skip)) and o["fits"]:
+                return options
+        if any(p.get("jeep_needed") for p in all_places):
+            skip = True
             changes.append("skip jeep-only excursions")
-            if (o := run("Skip jeep-only excursions", places=places, trip=trip)) and o["fits"]:
+            if (o := run("Skip jeep-only excursions", changes, mode=mode, tier=tier, bus=bus,
+                         skip_jeeps=skip)) and o["fits"]:
                 return options
-        # 4. One day shorter (never below 3 days, or below 6 when driving from Islamabad).
-        floor = 6 if (mode == "road" and trip.origin.lower() != "gilgit") else 3
+        # Path B — suggestions that change the days (never applied automatically).
+        if mode == "flight" and road_ok and trip.days < 6:
+            t6 = trip.model_copy(update={"days": 6})
+            run("Coach + 6 days instead of flights", changes + ["travel by coach and make it 6 days "
+                "(driving takes 2 days each way)"], t=t6, mode="road", tier=tier, bus=True, skip_jeeps=skip)
+        floor = 6 if (mode == "road" and trip.origin.strip().lower() != "gilgit") else 3
         if trip.days - 1 >= floor:
             shorter = trip.model_copy(update={"days": trip.days - 1})
-            changes.append(f"make it {trip.days - 1} days")
-            run(f"{trip.days - 1} days instead of {trip.days}", trip=shorter, places=places)
+            run(f"{trip.days - 1} days instead of {trip.days}", changes + [f"make it {trip.days - 1} days"],
+                t=shorter, mode=mode, tier=tier, bus=bus, skip_jeeps=skip)
         return options
 
 
