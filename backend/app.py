@@ -420,6 +420,15 @@ def create_app() -> Flask:
             return pipeline.run(trip, emit=relay)
         return respond(work)
 
+    @app.post("/api/group/companion")
+    def group_trip_companion():
+        """Trip Companion for a group plan: spending vs budget (70% / 90% / over), what to change
+        tomorrow to stay on budget, and tomorrow's weather, road and altitude alerts. Stateless:
+        the app sends the plan's days and the expense log each time."""
+        rate("companion", config.COMPANION_RATE_PER_MIN)
+        from group_planner import companion
+        return companion.status(parse(companion.CompanionIn, body()))
+
     @app.post("/api/explore")
     def explore_trips():
         rate("plan", config.PLAN_RATE_PER_MIN)

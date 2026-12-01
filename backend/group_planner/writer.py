@@ -29,29 +29,52 @@ def _start_hour(pace: dict) -> float:
     return int(hh) + int(mm) / 60
 
 
-def _day_cost(ctx: Context, day: dict, lines_by_label: dict, sched_days: list[dict]) -> int:
-    """Indicative cost of one day for the whole group: its share of the budget subtotal (no buffer)."""
+# Spending categories of a day card; the Trip Companion's expense log uses the same names.
+COST_KEYS = ("transport", "stay", "food", "activities")
+
+
+def _day_cost(ctx: Context, day: dict, lines_by_label: dict, sched_days: list[dict]) -> dict[str, float]:
+    """Indicative cost of one day for the whole group, by category: its share of the budget subtotal
+    (no buffer). Jeeps and the local car count as transport; entry fees as activities."""
     trip, b = ctx.trip, ctx.agent("budget")
     by_cat = (b.get("estimate") or {}).get("by_category") or {}
     days, nights = max(1, trip.days), max(1, trip.days - 1)
     travel_days = max(1, sum(1 for d in sched_days if d["kind"] == "travel"))
     other_days = max(1, sum(1 for d in sched_days if d["kind"] != "travel"))
-    cost = by_cat.get("food", 0) / days
+    c = dict.fromkeys(COST_KEYS, 0.0)
+    c["food"] = by_cat.get("food", 0) / days
     if day.get("overnight"):
-        cost += by_cat.get("stay", 0) / nights
+        c["stay"] = by_cat.get("stay", 0) / nights
     if day["kind"] != "travel":            # activities and the local car are used on days in Skardu
-        cost += (by_cat.get("activities", 0) + lines_by_label.get("Local car with driver in Skardu", 0)) / other_days
+        c["activities"] += by_cat.get("activities", 0) / other_days
+        c["transport"] += lines_by_label.get("Local car with driver in Skardu", 0) / other_days
     transport = by_cat.get("transport", 0)
     if b.get("mode") == "flight":
-        cost += transport / 2 if day["kind"] in ("arrival", "departure") else 0
+        c["transport"] += transport / 2 if day["kind"] in ("arrival", "departure") else 0
     elif b.get("road_by_bus"):
-        cost += transport / travel_days if day["kind"] == "travel" else 0
+        c["transport"] += transport / travel_days if day["kind"] == "travel" else 0
     else:
-        cost += transport / days           # a car with driver for the whole trip
+        c["transport"] += transport / days           # a car with driver for the whole trip
     for st in day["stops"]:
         name = st["name"].split(" (")[0]
-        cost += lines_by_label.get(f"Jeep to {name}", 0) + lines_by_label.get(f"Entry / fees: {name}", 0)
-    return int(round(cost / 100.0) * 100)
+        c["transport"] += lines_by_label.get(f"Jeep to {name}", 0)
+        c["activities"] += lines_by_label.get(f"Entry / fees: {name}", 0)
+    return c
+
+
+def _round_costs(raw: list[dict[str, float]], subtotal: int | None) -> list[dict[str, int]]:
+    """Round every category to Rs 100, then put the rounding difference on the most expensive day so
+    the day cards add up exactly to the budget subtotal."""
+    out = [{k: int(round(v / 100.0) * 100) for k, v in c.items()} for c in raw]
+    if out and subtotal is not None:
+        diff = int(subtotal) - sum(sum(c.values()) for c in out)
+        if abs(diff) > 100 * len(out):
+            log.warning("day costs differ from the budget subtotal by %s (more than rounding)", diff)
+        if diff:
+            biggest = max(out, key=lambda c: sum(c.values()))
+            key = max(biggest, key=biggest.get)
+            biggest[key] = max(0, biggest[key] + diff)
+    return out
 
 
 def _day_safety(ctx: Context, day: dict) -> dict:
@@ -152,15 +175,17 @@ def build_cards(ctx: Context) -> dict:
     food = ctx.agent("activities").get("food", [])
     dos = ctx.agent("activities").get("dos", [])
     cards = []
+    costs = _round_costs([_day_cost(ctx, d, lines_by_label, sched["days"]) for d in sched["days"]], est.get("subtotal"))
     for i, d in enumerate(sched["days"]):
         title, summary = _template(d, trip)
         meals = [f"Try {food[(2 * i) % len(food)]['name']} — {food[(2 * i) % len(food)]['about']}"] if food else []
-        cost = _day_cost(ctx, d, lines_by_label, sched["days"])
+        cost = sum(costs[i].values())
         cards.append({
             "day": d["day"], "date": d["date"], "kind": d["kind"], "title": title, "summary": summary,
             "timeline": _timeline(ctx, d, pace), "travel": d.get("travel"), "overnight": d.get("overnight"),
             "meals": meals, "tip": dos[i % len(dos)] if dos else "",
-            "cost": {"group_pkr": cost, "per_person_pkr": int(round(cost / max(1, trip.group_size) / 100.0) * 100)},
+            "cost": {"group_pkr": cost, "per_person_pkr": int(round(cost / max(1, trip.group_size) / 100.0) * 100),
+                     "by_category": costs[i]},
             "safety": _day_safety(ctx, d), "warnings": d.get("warnings", []), "active_h": d.get("active_h", 0),
         })
     return {"days": cards, "unscheduled": sched.get("unscheduled", []), "logistics": sched.get("logistics", {}),

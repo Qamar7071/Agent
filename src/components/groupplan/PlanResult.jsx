@@ -113,7 +113,7 @@ function Fold({ title, children, open: start = false }) {
   );
 }
 
-export default function PlanResult({ result, onRestart, onCompanion }) {
+export default function PlanResult({ result, onRestart, onCompanion, companionActive = false }) {
   const { trip, safety, budget, itinerary, critic } = result;
   return (
     <div className="space-y-5">
@@ -188,7 +188,9 @@ export default function PlanResult({ result, onRestart, onCompanion }) {
       </Fold>
 
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn-primary" onClick={onCompanion}>Start trip companion</button>
+        {onCompanion && (
+          <button type="button" className="btn-primary" onClick={onCompanion}>{companionActive ? 'Open trip companion' : 'Start trip companion'}</button>
+        )}
         <button type="button" className="btn-outline" onClick={onRestart}>Plan another trip</button>
         <button type="button" className="btn-quiet" onClick={() => window.print()}>Print</button>
       </div>

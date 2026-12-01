@@ -483,10 +483,12 @@
     "room_sleeps": 2,
     "camp_pp_night_pkr": 4500,
     "food_pp_day_pkr": 2500,
+    "food_local_dhaba_pp_day_pkr": 1500,
     "child_food_factor": 0.6,
     "activities_pp_day_pkr": 1000,
     "contingency_pct": 10,
     "status": "Raahi cost_model indicative values (shared/destinations.json), not quotes.",
-    "TODO_VERIFY": ["room rates for the travel season"]
+    "TODO_VERIFY": ["room rates for the travel season",
+                    "food_local_dhaba_pp_day_pkr (three simple meals at local dhabas; Raahi estimate)"]
   }
 }
