@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from group_planner import kb
+from group_planner import ai, kb
 from group_planner.executor import AgentHandler, Context, StepRecord, register
 from group_planner.schemas import PlanStep
 
@@ -78,6 +78,15 @@ class PlacesAgent(AgentHandler):
         st["selected"] = selected
         st["summary"] = (f"{len(selected)} places fit {MONTH_NAMES[ctx.trip.month - 1]} and this group"
                          + (f"; {len(st.get('excluded', []))} left out (closed or unsuitable)" if st.get("excluded") else ""))
+        # Optional AI re-ranking inside these candidates (asked once; a Critic re-run reuses it).
+        if st.get("ai_order"):
+            rank = {pid: i for i, pid in enumerate(st["ai_order"])}
+            st["selected"] = sorted(selected, key=lambda c: rank.get(c["id"], len(rank)))
+        elif "ai" not in st:
+            ai.refine_places(ctx)
+            if st.get("ai", {}).get("used"):
+                st["ai_order"] = [p["id"] for p in st["selected"]]
+                st["summary"] += " (ranked with AI)"
 
 
 # ── Safety & Health ──────────────────────────────────────────────────────────────
@@ -186,6 +195,8 @@ class SafetyAgent(AgentHandler):
                   altitude_rules=raw["emergency"]["altitude_rules"], packing=list(dict.fromkeys(packing)))
         st["summary"] = (f"Safety score {score}/100 ({st['badge']['label']}); "
                          f"{len(vetoes)} place(s) vetoed, {len(mods)} adjusted, {len(risks)} risk(s) noted")
+        if "advice" not in st and "ai" not in st:
+            ai.refine_safety(ctx)
 
 
 def rescore(ctx: Context, route_id: str) -> dict:
@@ -244,6 +255,13 @@ class ActivitiesAgent(AgentHandler):
         st["timings"] = {p["id"]: {"best_time": p["best_time_of_day"], "hours": p["time_needed_h"]}
                          for p in ctx.agent("places").get("selected", [])}
         st["summary"] = f"{len(st['dos'])} do's, {len(st['donts'])} don'ts, {len(st['food'])} dishes and visit timings"
+        if st.get("ai_dishes"):
+            order = {n: i for i, n in enumerate(st["ai_dishes"])}
+            st["food"] = sorted(st["food"], key=lambda d: order.get(d["name"], 99))
+        elif "ai" not in st:
+            ai.refine_activities(ctx)
+            if st.get("ai", {}).get("used"):
+                st["ai_dishes"] = [d["name"] for d in st["food"]]
 
 
 # ── Trip type ────────────────────────────────────────────────────────────────────
@@ -283,8 +301,11 @@ class TripTypeAgent(AgentHandler):
             if "hard" in pace["avoid"] and p.get("difficulty") == "hard":
                 bonus -= 30
             return p.get("score", 0) + bonus
-        ctx.agent("places")["selected"] = sorted(places, key=lambda p: -fit(p))
+        if not ctx.agent("places").get("ai_order"):         # the AI already ranked for this trip type
+            ctx.agent("places")["selected"] = sorted(places, key=lambda p: -fit(p))
         st.update(pace=pace, reasons=reasons, summary="; ".join(reasons))
+        if "notes" not in st and "ai" not in st:
+            ai.refine_trip_type(ctx)
 
 
 for _h in (PlacesAgent(), SafetyAgent(), ActivitiesAgent(), TripTypeAgent()):

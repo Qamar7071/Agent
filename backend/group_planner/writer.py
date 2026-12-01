@@ -93,7 +93,8 @@ def _timeline(ctx: Context, day: dict, pace: dict) -> list[dict]:
         items.append({"start": _hhmm(start), "end": _hhmm(end), "place_id": st["place_id"],
                       "name": st["name"], "what": what, "duration_h": st["visit_h"],
                       "travel_h": st["travel_h_each_way"], "best_time": st.get("best_time", ""),
-                      "jeep": st["jeep_needed"], "altitude_m": st.get("altitude_m"), "note": st.get("note", "")})
+                      "jeep": st["jeep_needed"], "altitude_m": st.get("altitude_m"), "note": st.get("note", ""),
+                      "tip": ctx.agent("activities").get("place_tips", {}).get(st["place_id"], "")})
         t = end + (0 if st["full_day"] else st["travel_h_each_way"]) + 0.5      # back toward town + a break
     return items
 
