@@ -1,4 +1,5 @@
 """Stage 4: Critic checklist and the reflection loop."""
+import json
 from group_planner import critic, executor, pipeline, specialists
 from group_planner.schemas import GroupTripIn
 
@@ -69,3 +70,26 @@ def test_critic_events_are_streamed():
     kinds = [e["type"] for e in events]
     assert kinds[0] == "stage" and "plan" in kinds and "critic" in kinds
     assert any(e.get("stage") == "writer" for e in events if e["type"] == "stage")
+
+
+# ── API ──────────────────────────────────────────────────────────────────────────
+def test_group_plan_api_returns_a_full_plan(client):
+    r = client.post("/api/group/plan", json={"group_size": 4, "budget_pkr": 300000, "month": 10, "trip_type": "friends"})
+    assert r.status_code == 200
+    data = r.get_json()
+    assert data["safety"]["badge"] and data["budget"]["total"] and data["itinerary"]["days"]
+
+
+def test_group_plan_api_streams_agent_events(client):
+    r = client.post("/api/group/plan?stream=1", json={"group_size": 2, "budget_pkr": 250000, "month": 6,
+                                                        "trip_type": "couple"})
+    lines = [json.loads(x) for x in r.get_data(as_text=True).splitlines() if x.strip()]
+    events = [x["event"] for x in lines if x["type"] == "event"]
+    assert any(e["type"] == "step" and e["step"]["label"] == "Checking roads" for e in events)
+    assert lines[-1]["type"] == "result" and lines[-1]["data"]["critic"]["checks"]
+
+
+def test_group_plan_api_rejects_bad_input(client):
+    r = client.post("/api/group/plan", json={"group_size": 2, "budget_pkr": 100000, "kids": 2, "elders": 1, "month": 5})
+    assert r.status_code == 400 and "group size" in r.get_json()["error"]["message"].lower()
+    assert client.post("/api/group/plan", json={"group_size": 2, "budget_pkr": 100000}).status_code == 400

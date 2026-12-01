@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePlanner } from '../context/PlannerContext.jsx';
-import { useRouter } from '../lib/router.jsx';
+import { Link, useRouter } from '../lib/router.jsx';
 import { usePageMeta } from '../lib/seo.js';
 import { byId } from '../lib/data.js';
 import { read, tripKey, write } from '../lib/store.js';
@@ -62,6 +62,9 @@ export default function Plan() {
   return (
     <main id="main" className="mt-16 flex h-[calc(100dvh-4rem)] flex-col">
       <h1 className="sr-only">Trip planner</h1>
+      <p className="no-print border-b border-limestone-300 bg-juniper-50 px-4 py-2 text-center text-sm text-juniper-700">
+        Going to Skardu with a group? <Link to="/group" className="font-semibold underline">Try the group trip planner</Link>: agents check roads, altitude and your budget.
+      </p>
       <div className="no-print flex border-b border-limestone-300 bg-paper lg:hidden" role="tablist" aria-label="Planner view">
         {[['chat', 'Chat'], ['plan', itinerary ? 'Your plan' : 'Plan']].map(([id, label]) => (
           <button key={id} id={`planner-${id}`} type="button" role="tab" aria-selected={view === id}

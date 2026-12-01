@@ -57,9 +57,16 @@ def _day_cost(ctx: Context, day: dict, lines_by_label: dict, sched_days: list[di
 def _day_safety(ctx: Context, day: dict) -> dict:
     s = ctx.agent("safety")
     level, notes = "low", []
+    flight_day = False
     if day["kind"] in ("travel", "arrival", "departure") and day.get("travel"):
         road = next((r for r in s.get("roads", []) if r.get("route_id") == day["travel"]["route_id"]), None)
-        if road:
+        if road and road.get("mode") == "flight":
+            flight_day = road["level"] in ("moderate", "high")
+            if flight_day:
+                level = "moderate"
+                notes.append("Flights to Skardu are often delayed by weather this month; keep a buffer day and "
+                             "a flexible ticket.")
+        elif road:
             level = road["level"]
             if road["level"] != "low":
                 notes.append(road.get("advice") or f"{road['level']} risk on this route")
@@ -71,17 +78,36 @@ def _day_safety(ctx: Context, day: dict) -> dict:
         if st.get("note"):
             notes.append(st["note"])
     labels = {"low": "Low risk", "moderate": "Take care", "high": "High risk", "closed": "Route closed"}
-    return {"level": level, "label": labels[level], "notes": list(dict.fromkeys(notes))[:3]}
+    label = "Flight delays likely" if flight_day and level == "moderate" else labels[level]
+    return {"level": level, "label": label, "notes": list(dict.fromkeys(notes))[:3]}
 
 
 ARRIVAL_START_H = 15.5     # after landing, check-in and rest
 DEPARTURE_START_H = 8.5
+# Approximate sunset in Skardu (hours, PKT) by month — used only to place "sunset" stops.
+SUNSET_H = [17.3, 17.8, 18.3, 18.8, 19.3, 19.6, 19.6, 19.2, 18.5, 17.8, 17.2, 17.0]
+
+
+def _time_pref(best: str) -> int:
+    """0 = morning first ... 3 = sunset/evening last."""
+    b = (best or "").lower()
+    if "sunrise" in b or b.startswith("early morning") or b.startswith("morning"):
+        return 0
+    if "sunset" in b or "evening" in b:
+        return 3
+    if "afternoon" in b:
+        return 2
+    return 1
 
 
 def _timeline(ctx: Context, day: dict, pace: dict) -> list[dict]:
     t = {"arrival": ARRIVAL_START_H, "departure": DEPARTURE_START_H}.get(day["kind"], _start_hour(pace))
     items = []
-    for st in day["stops"]:
+    stops = sorted(day["stops"], key=lambda s: _time_pref(s.get("best_time", "")))
+    sunset = SUNSET_H[ctx.trip.month - 1]
+    for st in stops:
+        if day["kind"] in ("local", "arrival") and not st["full_day"] and _time_pref(st.get("best_time", "")) == 3:
+            t = max(t, sunset - st["visit_h"] - st["travel_h_each_way"])     # be there for the sunset
         if st["full_day"]:
             t = min(t, 7.0) if (st.get("altitude_m") or 0) >= 3500 else t   # high places: leave early
             start, end = t, t + st["visit_h"]

@@ -138,6 +138,7 @@ async function stream(path, body, { onEvent, signal, timeout = 90000, headers = 
 export const api = {
   agentRoster: () => get('/api/agents', { timeout: 10000 }),
   runAgents: (payload, opts) => stream('/api/agents/run', payload, opts),
+  groupTripPlan: (payload, opts) => stream('/api/group/plan', payload, { timeout: 120000, ...opts }),
   twinPresets: () => get('/api/twin/scenarios', { timeout: 10000 }),
   simulate: (payload, opts) => stream('/api/twin/simulate', payload, opts),
   guardian: (payload, opts) => stream('/api/guardian/check', payload, opts),

@@ -6,6 +6,7 @@ import { useTheme } from '../../lib/theme.js';
 
 const links = [
   { to: '/explore', label: 'Where to go' },
+  { to: '/group', label: 'Group trip' },
   { to: '/#destinations', label: 'Destinations' },
   { to: '/twin', label: 'Travel Twin' },
   { to: '/agents', label: 'Agents' },
@@ -14,7 +15,7 @@ const links = [
 ];
 // The phone menu groups the same links by what they are for.
 const groups = [
-  { label: 'Plan', items: ['/explore', '/#destinations', '/trips'] },
+  { label: 'Plan', items: ['/explore', '/group', '/#destinations', '/trips'] },
   { label: 'Raahi’s agents', items: ['/agents', '/twin', '/guardian'] },
 ];
 const THEME = {

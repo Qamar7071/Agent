@@ -406,6 +406,20 @@ def create_app() -> Flask:
         rate("plan", config.PLAN_RATE_PER_MIN)
         return {"itinerary": _build(parse(TripRequest, body()))}
 
+    @app.post("/api/group/plan")
+    def group_trip_plan():
+        """Hierarchical multi-agent group planner for Skardu (Manager -> agents -> Critic -> Writer).
+        With ?stream=1 every agent step is sent as it happens (NDJSON), then the result."""
+        rate("plan", config.PLAN_RATE_PER_MIN)
+        from group_planner import pipeline
+        from group_planner.schemas import GroupTripIn
+        trip = parse(GroupTripIn, body())
+
+        def work(emit=None):
+            relay = (lambda ev: emit({"type": "event", "event": ev})) if emit else None
+            return pipeline.run(trip, emit=relay)
+        return respond(work)
+
     @app.post("/api/explore")
     def explore_trips():
         rate("plan", config.PLAN_RATE_PER_MIN)

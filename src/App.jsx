@@ -9,6 +9,7 @@ import NotFound from './pages/NotFound.jsx';
 
 // Pages other than the home page load on demand, so the first visit downloads less.
 const Plan = lazy(() => import('./pages/Plan.jsx'));
+const GroupPlan = lazy(() => import('./pages/GroupPlan.jsx'));
 const Trips = lazy(() => import('./pages/Trips.jsx'));
 const Destination = lazy(() => import('./pages/Destination.jsx'));
 const Admin = lazy(() => import('./pages/Admin.jsx'));
@@ -33,6 +34,7 @@ function Page() {
   const { path } = useRouter();
   if (path === '/') return <Home />;
   if (path === '/plan') return <Plan />;
+  if (path === '/group') return <GroupPlan />;
   if (path === '/trips') return <Trips />;
   if (path === '/admin') return <Admin />;
   if (path === '/twin') return <TravelTwin />;
