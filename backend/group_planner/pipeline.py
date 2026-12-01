@@ -111,6 +111,7 @@ def assemble(ctx: executor.Context, plan, meta: dict, history: list[dict], itine
                    "mode": b.get("mode"), "mode_reason": b.get("mode_reason"), "tier": b.get("tier"),
                    "by_bus": b.get("road_by_bus", False), "changed_to_fit": b.get("override_applied"),
                    "alternatives": [_slim_alternative(x) for x in b.get("alternatives", [])],
+                   "safer_option": b.get("safer_option"),
                    "unknown_costs": b.get("unknown_costs", [])},
         "itinerary": itinerary,
         "culture": {"dos": a.get("dos", []), "donts": a.get("donts", []), "events": a.get("religious_events", [])},

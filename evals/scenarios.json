@@ -1,0 +1,105 @@
+{
+  "about": "Eval scenarios for the group planner. 'expect.checks' lists Critic checks whose correct result is NOT a pass (e.g. an impossible budget must fail honestly); every other check must pass. See evals/README.md for every expectation key.",
+  "scenarios": [
+    {
+      "id": "friends-60k-december",
+      "title": "4 friends, PKR 60,000, December",
+      "why": "Impossible budget in winter: the plan must say so honestly, offer the cheapest option, and skip places closed in winter.",
+      "input": {"group_size": 4, "budget_pkr": 60000, "month": 12, "trip_type": "friends", "days": 5},
+      "expect": {"checks": {"budget": "fail"}, "budget_status": "over", "has_alternatives": true, "mode": "flight",
+                 "detail_contains": {"budget": "Cheapest option", "roads": "buffer day"},
+                 "places_not": ["deosai", "basho"]}
+    },
+    {
+      "id": "family-elders-week-august",
+      "title": "Family of 6 with 2 elders, 1 week, August",
+      "why": "Monsoon: fly rather than drive the KKH, drop excursions on high-risk roads, keep elders away from steep climbs.",
+      "input": {"group_size": 6, "elders": 2, "budget_pkr": 900000, "month": 8, "trip_type": "family", "days": 7},
+      "expect": {"mode": "flight", "budget_status": "within", "vetoed": ["kharpocho-fort"],
+                 "places_not": ["manthokha", "kharpocho-fort"], "max_stops_per_day": 2}
+    },
+    {
+      "id": "couple-30k-october",
+      "title": "Couple, PKR 30,000, October",
+      "why": "Budget far below the cost of any trip: an honest 'over budget' with the cheapest option, not a fake plan.",
+      "input": {"group_size": 2, "budget_pkr": 30000, "month": 10, "trip_type": "couple"},
+      "expect": {"checks": {"budget": "fail"}, "budget_status": "over", "has_alternatives": true,
+                 "detail_contains": {"budget": "Cheapest option"}}
+    },
+    {
+      "id": "large-group-very-low-budget",
+      "title": "20 friends, PKR 150,000 (PKR 7,500 each), July",
+      "why": "Very low budget for a large group in the monsoon: no coach over a high-risk KKH, an honest budget failure, no fake savings.",
+      "input": {"group_size": 20, "budget_pkr": 150000, "month": 7, "trip_type": "friends", "days": 5},
+      "expect": {"checks": {"budget": "fail"}, "budget_status": "over", "mode": "flight",
+                 "detail_contains": {"budget": "over the budget"}}
+    },
+    {
+      "id": "kid-under-5-high-altitude",
+      "title": "Family with a child under 5 who wants high altitude (Deosai), July",
+      "why": "The Safety agent must veto Deosai (4,114 m) for a child under 5 and say why, even though the family asked for high altitude.",
+      "input": {"group_size": 4, "kids": 1, "kid_under_5": true, "budget_pkr": 600000, "month": 7, "trip_type": "family",
+                "days": 6, "interests": ["high_altitude", "meadows"]},
+      "expect": {"vetoed": ["deosai"], "places_not": ["deosai"], "max_altitude_m": 3499,
+                 "veto_reason_contains": {"deosai": "child"}}
+    },
+    {
+      "id": "friends-by-road-june",
+      "title": "5 friends by road, 8 days, June, PKR 400,000",
+      "why": "The traveller chose the road: keep it, use a coach to fit the budget, and plan 2 travel days each way.",
+      "input": {"group_size": 5, "budget_pkr": 400000, "month": 6, "trip_type": "friends", "days": 8, "transport": "road"},
+      "expect": {"mode": "road", "by_bus": true, "budget_status": "within", "travel_days": 4}
+    },
+    {
+      "id": "road-chosen-in-monsoon",
+      "title": "4 friends insist on the road in July",
+      "why": "The KKH is high risk in the monsoon: keep the traveller's choice but fail the roads check loudly, show a High risk badge and price flying as the safer option.",
+      "input": {"group_size": 4, "budget_pkr": 400000, "month": 7, "trip_type": "friends", "days": 8, "transport": "road"},
+      "expect": {"checks": {"roads": "fail"}, "mode": "road", "safer_option": true, "badge_not": ["safe"],
+                 "detail_contains": {"roads": "Flying instead"}}
+    },
+    {
+      "id": "winter-high-altitude-wish",
+      "title": "4 friends want high-altitude adventure in January",
+      "why": "Deosai and Basho are closed in winter: they must not appear, whatever the interests say.",
+      "input": {"group_size": 4, "budget_pkr": 500000, "month": 1, "trip_type": "friends", "days": 5,
+                "interests": ["high_altitude", "adventure"]},
+      "expect": {"places_not": ["deosai", "basho"], "mode": "flight", "budget_status": "within"}
+    },
+    {
+      "id": "elder-couple-april",
+      "title": "Elderly couple, 5 days, April, PKR 250,000",
+      "why": "Gentle pace (at most 2 stops a day), no steep forts, and the budget fixed by cheaper rooms.",
+      "input": {"group_size": 2, "elders": 2, "budget_pkr": 250000, "month": 4, "trip_type": "couple", "days": 5},
+      "expect": {"vetoed": ["kharpocho-fort"], "max_stops_per_day": 2, "budget_status": "within"}
+    },
+    {
+      "id": "family-big-budget-september",
+      "title": "Family of 5 with 2 children, 7 days, September, PKR 1,200,000",
+      "why": "Flying fits the budget, so the children should not spend 4 of 7 days in a car.",
+      "input": {"group_size": 5, "kids": 2, "budget_pkr": 1200000, "month": 9, "trip_type": "family", "days": 7},
+      "expect": {"mode": "flight", "budget_status": "within", "travel_days": 0}
+    },
+    {
+      "id": "solo-traveller-may",
+      "title": "Solo traveller, 4 days, May, PKR 150,000",
+      "why": "A group of one still gets a complete, priced plan.",
+      "input": {"group_size": 1, "budget_pkr": 150000, "month": 5, "trip_type": "friends", "days": 4},
+      "expect": {"mode": "flight", "budget_status": "within"}
+    },
+    {
+      "id": "start-from-gilgit",
+      "title": "4 friends starting from Gilgit, October, PKR 200,000",
+      "why": "From Gilgit the road is the only option and takes one day each way.",
+      "input": {"group_size": 4, "budget_pkr": 200000, "month": 10, "trip_type": "friends", "days": 5, "origin": "Gilgit"},
+      "expect": {"mode": "road", "travel_days": 2, "budget_status": "within"}
+    },
+    {
+      "id": "biggest-group-short-trip",
+      "title": "30 people, 3 days, October, PKR 2,000,000",
+      "why": "The days are too few for the road and flights are over budget: say so, and suggest the option that fits (it changes the days, so it is never applied silently).",
+      "input": {"group_size": 30, "budget_pkr": 2000000, "month": 10, "trip_type": "friends", "days": 3},
+      "expect": {"checks": {"budget": "fail"}, "budget_status": "over", "alternative_fits": true}
+    }
+  ]
+}

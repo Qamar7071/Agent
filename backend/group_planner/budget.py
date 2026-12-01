@@ -141,7 +141,35 @@ class BudgetAgent(AgentHandler):
             return "flight", "The road is high risk or closed this month, so flying is safer."
         if trip.days < 6:
             return "flight", "Driving takes about 4 of your days (2 each way); flying leaves time to see Skardu."
+        who = "the children" if trip.kids else "the elders" if trip.elders else "the family" if trip.trip_type == "family" else None
+        if who and self._flight_fits(ctx):
+            return "flight", f"Flying fits your budget and spares {who} about 4 days of mountain driving."
         return "road", "Driving fits your days and is usually cheaper for groups."
+
+    def _flight_scenario(self, ctx: Context, tier: str | None = None) -> dict | None:
+        """Price the same trip by air (sandboxed), or None if it cannot be priced."""
+        trip = ctx.trip
+        pace = ctx.agent("trip_type").get("pace") or {"max_stops": 2, "active_h": 7}
+        mods = {m["id"]: m["note"] for m in ctx.agent("safety").get("modifications", [])}
+        sched = schedule.build(trip, ctx.agent("places").get("selected", []), pace, "flight", mods)
+        out = price(trip, sched, tier or auto_tier(trip), buffer_pct=ctx.agent(self.name).get("buffer_pct"))
+        return out["data"] if out["ok"] else None
+
+    def _flight_fits(self, ctx: Context) -> bool:
+        e = self._flight_scenario(ctx)
+        return bool(e and e["total"] <= ctx.trip.budget_pkr)
+
+    def safer_option(self, ctx: Context) -> dict | None:
+        """The traveller insisted on a road the Safety agent rates high risk: price flying, as information."""
+        trip, st = ctx.trip, ctx.agent(self.name)
+        if trip.transport != "road" or trip.origin.strip().lower() == "gilgit" \
+                or not ctx.agent("safety").get("recommend_flight"):
+            return None
+        e = self._flight_scenario(ctx, st.get("tier"))
+        if not e:
+            return None
+        return {"label": "Fly instead (safer this month)", "total": e["total"], "per_person": e["per_person"],
+                "fits": e["total"] <= trip.budget_pkr, "mode": "flight", "tier": st.get("tier")}
 
     def _override(self, ctx: Context) -> dict | None:
         """After the Critic says 'over budget': apply the cheapest option that keeps the traveller's days."""
@@ -200,6 +228,7 @@ class BudgetAgent(AgentHandler):
         est = st["estimate"]
         st["unknown_costs"] = unknown_costs(st["schedule"])
         st["alternatives"] = self.cheaper_options(ctx) if est.get("status") == "over" else []
+        st["safer_option"] = self.safer_option(ctx)
         fits = [a for a in st["alternatives"] if a["fits"]]
         st["recommendation"] = fits[0] if fits else None
         st["summary"] = (f"Total about PKR {est['total']:,} (PKR {est['per_person']:,} per person, "
@@ -214,6 +243,11 @@ class BudgetAgent(AgentHandler):
         mods = {m["id"]: m["note"] for m in ctx.agent("safety").get("modifications", [])}
         all_places = list(ctx.agent("places").get("selected", []))
         options: list[dict] = []
+        current = (st.get("estimate") or {}).get("total")
+
+        def done() -> list[dict]:
+            # Only real savings: an option that costs the same as the current plan is no option.
+            return [o for o in options if current is None or o["total"] < current]
         road_ok = not ctx.agent("safety").get("recommend_flight") and trip.origin.strip().lower() != "gilgit" \
             and trip.transport != "flight"
 
@@ -231,31 +265,32 @@ class BudgetAgent(AgentHandler):
             return opt
 
         # Path A — same days.
-        mode, tier, bus, skip = st["mode"], st["tier"], st.get("road_by_bus", False), False
+        mode, tier, bus = st["mode"], st["tier"], st.get("road_by_bus", False)
+        skip = bool((st.get("override") or {}).get("skip_jeeps"))      # already applied: don't offer it again
         changes: list[str] = []
         while TIERS.index(tier) > 0:
             tier = TIERS[TIERS.index(tier) - 1]
             changes.append(f"stay in {tier} rooms")
             if (o := run(f"Stay in {tier} rooms", changes, mode=mode, tier=tier, bus=bus, skip_jeeps=skip)) and o["fits"]:
-                return options
-        if mode == "road" and not bus and trip.transport != "road":
+                return done()
+        if mode == "road" and not bus:            # a coach is still "by road", so it respects that choice
             bus = True
             changes.append("coach instead of a private car")
             if (o := run("Coach instead of a private car", changes, mode=mode, tier=tier, bus=bus,
                          skip_jeeps=skip)) and o["fits"]:
-                return options
+                return done()
         elif mode == "flight" and road_ok and trip.days >= 6:
             mode, bus = "road", True
             changes.append("travel by coach instead of flying")
             if (o := run("Coach instead of flights", changes, mode=mode, tier=tier, bus=bus,
                          skip_jeeps=skip)) and o["fits"]:
-                return options
-        if any(p.get("jeep_needed") for p in all_places):
+                return done()
+        if not skip and any(p.get("jeep_needed") for p in all_places):
             skip = True
             changes.append("skip jeep-only excursions")
             if (o := run("Skip jeep-only excursions", changes, mode=mode, tier=tier, bus=bus,
                          skip_jeeps=skip)) and o["fits"]:
-                return options
+                return done()
         # Path B — suggestions that change the days (never applied automatically).
         if mode == "flight" and road_ok and trip.days < 6:
             t6 = trip.model_copy(update={"days": 6})
@@ -266,7 +301,7 @@ class BudgetAgent(AgentHandler):
             shorter = trip.model_copy(update={"days": trip.days - 1})
             run(f"{trip.days - 1} days instead of {trip.days}", changes + [f"make it {trip.days - 1} days"],
                 t=shorter, mode=mode, tier=tier, bus=bus, skip_jeeps=skip)
-        return options
+        return done()
 
 
 register(BudgetAgent())

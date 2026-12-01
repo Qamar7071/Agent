@@ -67,8 +67,13 @@ def check_roads(ctx: Context) -> dict:
         return _check("roads", False, "; ".join(problems), agent="places", fix={"drop_places": drop})
     alt_ok = level in ("high", "closed") and ctx.agent("budget").get("mode") == "road" \
         and trip.origin.strip().lower() != "gilgit"
-    if alt_ok:
+    if alt_ok and trip.transport != "road":
         return _check("roads", False, "; ".join(problems), agent="budget", fix={"prefer_flight": True})
+    if alt_ok:       # the traveller chose the road: no loop can change that, so explain instead
+        safer = ctx.agent("budget").get("safer_option")
+        extra = (f" Flying instead would cost about PKR {safer['total']:,}"
+                 f"{' and fits your budget' if safer['fits'] else ''}." if safer else " Flying is safer this month.")
+        return _check("roads", False, "; ".join(problems) + "." + extra + " You chose the road, so Raahi kept it.")
     # Nothing left to switch to (e.g. flights are the risky option too): keep as a visible warning.
     return _check("roads", False, "; ".join(problems) + ". No safer alternative: keep a buffer day and check "
                   "NHMP 130 before travelling.", agent=None, severity="warning")

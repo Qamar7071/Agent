@@ -330,25 +330,31 @@ def search_places(a: SearchArgs) -> dict:
     f = a.filters
     recommended, excluded = [], []
     for p in kb.places().values():
-        why, cautions = [], []
+        why, codes, cautions = [], [], []
         if p.id in f.exclude:
-            excluded.append({"id": p.id, "name": p.name, "why": "Excluded by the planner."})
+            excluded.append({"id": p.id, "name": p.name, "why": "Excluded by the planner.", "codes": ["planner"]})
             continue
         if f.month not in p.open_months:
             why.append(f"usually not reachable in {MONTHS[f.month - 1].title()}")
+            codes.append("closed")
         rt = kb.route_to(p.id)
         if rt and f.month in rt.closed_months:
             why.append(f"the road is usually closed in {MONTHS[f.month - 1].title()}")
+            codes.append("road_closed")
         if f.kids_under_5 and p.suitable_for["kids_under_5"] == "no":
             why.append(f"not suitable for children under 5 (about {p.altitude_m:,} m)")
+            codes.append("kids_under_5")
         if f.elders and p.suitable_for["elders"] == "no":
             why.append("not suitable for elders (steep climb or altitude)")
+            codes.append("elders")
         if f.max_altitude_m is not None and p.altitude_m > f.max_altitude_m:
             why.append(f"above the altitude limit ({p.altitude_m:,} m > {f.max_altitude_m:,} m)")
+            codes.append("altitude")
         if DIFFICULTY.index(p.difficulty) > DIFFICULTY.index(f.max_difficulty):
             why.append(f"too demanding ({p.difficulty})")
+            codes.append("difficulty")
         if why:
-            excluded.append({"id": p.id, "name": p.name, "why": "; ".join(why)})
+            excluded.append({"id": p.id, "name": p.name, "why": "; ".join(why), "codes": codes})
             continue
         score = 50
         reasons = []

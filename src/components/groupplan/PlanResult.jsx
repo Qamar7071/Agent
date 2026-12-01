@@ -145,6 +145,9 @@ export default function PlanResult({ result, onRestart, onCompanion, companionAc
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-700">
             {[...safety.risks, ...(safety.advice || [])].slice(0, 7).map((r) => <li key={r}>{r}</li>)}
           </ul>
+          {budget.safer_option && (
+            <p className="mt-2 text-sm text-ink-700"><strong>Safer this month:</strong> fly instead — about {pkr(budget.safer_option.total)} for the group{budget.safer_option.fits ? ', and it fits your budget' : ''}.</p>
+          )}
           {safety.vetoes?.length > 0 && (
             <p className="mt-2 text-sm text-ink-700"><strong>Left out for safety:</strong> {safety.vetoes.map((v) => `${v.name} (${v.why})`).join('; ')}</p>
           )}

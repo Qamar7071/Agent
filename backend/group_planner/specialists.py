@@ -34,6 +34,7 @@ def route_risk_text(road: dict) -> str:
 MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
                "October", "November", "December"]
 MAX_PLACES = 8
+SAFETY_CODES = {"kids_under_5", "elders", "altitude"}   # search_places exclusions that count as safety vetoes
 
 
 def badge_for(score: int) -> dict:
@@ -174,6 +175,14 @@ class SafetyAgent(AgentHandler):
                 score -= 2
             keep.append(p)
         ctx.agent("places")["selected"] = keep        # the veto is binding
+        # Places the search already left out for this group's safety (child under 5, elders, altitude
+        # limit) are vetoes too, so the traveller sees why e.g. Deosai is missing.
+        seen = {v["id"] for v in vetoes}
+        for x in ctx.agent("places").get("excluded", []):
+            if SAFETY_CODES & set(x.get("codes", [])) and x["id"] not in seen:
+                vetoes.append({"id": x["id"], "name": x["name"], "why": x["why"][:1].upper() + x["why"][1:] + ".",
+                               "stage": "search"})
+                seen.add(x["id"])
         if vetoes:
             ctx.agent("places")["vetoed"] = vetoes
 
